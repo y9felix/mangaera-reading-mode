@@ -188,6 +188,8 @@
       return overlayCanvas;
     };
     const clearOverlayCanvas = () => {
+      lastTranslatedSrc = null;
+      inFlightSrc = null;
       if (!overlayCanvas) return;
       const ctx = overlayCanvas.getContext("2d");
       if (ctx && overlayCanvas.width > 0 && overlayCanvas.height > 0) {
@@ -275,10 +277,10 @@
           targetLang: "en"
         });
       } catch {
-        if (inFlightSrc === imageUrl) inFlightSrc = null;
+        if (reqId === translationRequestId && inFlightSrc === imageUrl) inFlightSrc = null;
         return;
       }
-      if (exitedByEsc || status !== "active" || reqId !== translationRequestId) {
+      if (exitedByEsc || status !== "active" || reqId !== translationRequestId || activeImage !== img) {
         return;
       }
       if (!res?.ok) {
@@ -302,10 +304,10 @@
       try {
         sourceBitmap = await decodeImageDataUrl(res.imageDataUrl);
       } catch {
-        if (inFlightSrc === imageUrl) inFlightSrc = null;
+        if (reqId === translationRequestId && inFlightSrc === imageUrl) inFlightSrc = null;
         return;
       }
-      if (reqId !== translationRequestId || exitedByEsc || status !== "active") {
+      if (reqId !== translationRequestId || exitedByEsc || status !== "active" || activeImage !== img) {
         return;
       }
       const canvas = ensureOverlayCanvas();
@@ -407,7 +409,7 @@
       }
       if (isNewImage) {
         savedImageStyle = image.getAttribute("style");
-        inFlightSrc = null;
+        translationRequestId += 1;
         clearOverlayCanvas();
       }
       activeContainer = container;
@@ -445,7 +447,6 @@
               if (mutation.attributeName === "src") {
                 pendingSrcLoad = !activeImage?.complete || (activeImage?.naturalWidth ?? 0) <= 0;
                 srcChanged = true;
-                inFlightSrc = null;
                 translationRequestId += 1;
                 clearOverlayCanvas();
               }
