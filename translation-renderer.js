@@ -530,24 +530,70 @@
     return !(CJK_LANGS.has(lower) || CJK_LANGS.has(base));
   }
 
+  function hasRenderableText(item, imgWidth, imgHeight) {
+    if (!item) return false;
+    const vertical = item.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM;
+    const reflow = vertical && shouldReflowHorizontally(item.targetLanguage);
+    if (reflow && item.bbox) {
+      const growth = Math.max(1.0, MANGA_BOX_GROWTH);
+      const pw = item.bbox.width * imgWidth * growth;
+      const ph = item.bbox.height * imgHeight * Math.min(growth, 1.2);
+      return pw >= 1 && ph >= 1 && Boolean((item.translation || "").trim());
+    }
+    if (
+      Array.isArray(item.gleamLines) &&
+      Array.isArray(item.lines) &&
+      item.gleamLines.length === item.lines.length &&
+      item.gleamLines.length > 0
+    ) {
+      for (let i = 0; i < item.gleamLines.length; i += 1) {
+        const tline = item.gleamLines[i];
+        const pbox = item.lines[i] && item.lines[i].geometry && item.lines[i].geometry.boundingBox;
+        if (!pbox) continue;
+        if (pbox.width * imgWidth < 1 || pbox.height * imgHeight < 1) continue;
+        const nextLine = i + 1 < item.gleamLines.length ? item.gleamLines[i + 1] : null;
+        if (buildLineText(item.translation || "", tline, nextLine).trim()) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (item.bbox && (item.translation || "").trim()) {
+      return item.bbox.width * imgWidth >= 1 && item.bbox.height * imgHeight >= 1;
+    }
+    return false;
+  }
+
   function renderTranslationOverlay(canvas, sourceBitmap, imgWidth, imgHeight, items) {
+    const renderableItems = Array.isArray(items)
+      ? items.filter((item) => hasRenderableText(item, imgWidth, imgHeight))
+      : [];
+    if (renderableItems.length === 0) {
+      canvas.width = 0;
+      canvas.height = 0;
+      return 0;
+    }
+
     canvas.width = imgWidth;
     canvas.height = imgHeight;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return 0;
+    if (!ctx) {
+      canvas.width = 0;
+      canvas.height = 0;
+      return 0;
+    }
     if (typeof ctx.clearRect === "function") {
       ctx.clearRect(0, 0, imgWidth, imgHeight);
     }
-    if (!Array.isArray(items) || items.length === 0) return 0;
 
-    for (const item of items) {
+    for (const item of renderableItems) {
       if (Array.isArray(item.lines) && item.lines.length > 0) {
         blurHullArea(ctx, sourceBitmap, imgWidth, imgHeight, item.lines, HULL_PADDING);
       }
     }
 
     let drawn = 0;
-    for (const item of items) {
+    for (const item of renderableItems) {
       const vertical = item.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM;
       const baseLang = (item.targetLanguage || "").split("-")[0].toLowerCase();
       const isRtl =
@@ -637,6 +683,10 @@
       }
     }
 
+    if (drawn === 0) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     return drawn;
   }
 

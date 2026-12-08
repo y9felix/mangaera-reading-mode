@@ -202,3 +202,34 @@ test("renderTranslationOverlay blurs hull and draws wrapped horizontal text", ()
   assert.ok(ops.some((o) => o.op === "fillText"));
   assert.ok(ops.some((o) => o.op === "strokeText"));
 });
+
+test("renderTranslationOverlay skips blur and resets canvas when items have empty text", () => {
+  const ops = [];
+  const ctx = {
+    drawImage() {
+      ops.push("drawImage");
+    },
+    strokeText() {
+      ops.push("strokeText");
+    },
+    fillText() {
+      ops.push("fillText");
+    },
+  };
+  const canvas = {
+    width: 800,
+    height: 1200,
+    getContext() {
+      return ctx;
+    },
+  };
+  const bitmap = { width: 800, height: 1200 };
+  const col = makeVerticalParagraph(0.5, 0.5, 0.08, 0.25, "   ");
+  const items = clusterParagraphs([col.paragraph], [col.gleam], 800, 1200);
+
+  const drawn = renderTranslationOverlay(canvas, bitmap, 800, 1200, items);
+  assert.equal(drawn, 0);
+  assert.equal(canvas.width, 0);
+  assert.equal(canvas.height, 0);
+  assert.deepEqual(ops, []);
+});

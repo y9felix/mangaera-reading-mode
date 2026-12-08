@@ -318,9 +318,13 @@
       const drawWidth = sourceBitmap.naturalWidth || sourceBitmap.width || img.naturalWidth;
       const drawHeight = sourceBitmap.naturalHeight || sourceBitmap.height || img.naturalHeight;
       const drawn = tl.renderTranslationOverlay(canvas, sourceBitmap, drawWidth, drawHeight, items);
-      withStyleGuard(() => {
-        syncOverlayStyle();
-      });
+      if (drawn === 0) {
+        clearOverlayCanvas();
+      } else {
+        withStyleGuard(() => {
+          syncOverlayStyle();
+        });
+      }
       lastTranslatedSrc = imageUrl;
       if (inFlightSrc === imageUrl) inFlightSrc = null;
       await persistComicState(tl, comicId, state, drawn > 0 ? "translated" : "empty");
