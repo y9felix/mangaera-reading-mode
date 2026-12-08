@@ -1,0 +1,85 @@
+html.mangaera-reading-mode,
+html.mangaera-reading-mode body {
+  overflow: hidden !important;
+  background: #000000 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html.mangaera-reading-mode .mangaera-rm-hidden {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+html.mangaera-reading-mode .mangaera-rm-ancestor {
+  transform: none !important;
+  filter: none !important;
+  perspective: none !important;
+  backdrop-filter: none !important;
+  contain: none !important;
+  overflow: visible !important;
+  position: static !important;
+  z-index: auto !important;
+  visibility: visible !important;
+}
+
+html.mangaera-reading-mode .mangaera-rm-stage {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: #000000 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  z-index: 2147483647 !important;
+  visibility: visible !important;
+}
+
+html.mangaera-reading-mode .mangaera-rm-stage a.next_img {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  position: relative !important;
+  z-index: 1 !important;
+}
+
+html.mangaera-reading-mode .mangaera-rm-stage a.prev_nav,
+html.mangaera-reading-mode .mangaera-rm-stage a.next_nav {
+  z-index: 2 !important;
+  background: transparent !important;
+}
+
+html.mangaera-reading-mode .mangaera-rm-stage .mangaera-rm-image {
+  display: block !important;
+  flex-shrink: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 auto !important;
+  padding: 0 !important;
+  border: 0 !important;
+  object-fit: contain !important;
+  user-select: none !important;
+}

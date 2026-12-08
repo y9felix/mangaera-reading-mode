@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Mangaera Max-Fit Reading Mode",
+  "version": "1.0.0",
+  "description": "Automatically centers and scales hentaiera.com comic pages edge-to-edge without clipping across live page changes and fullscreen.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://hentaiera.com/view/*"],
+      "css": ["reading-mode.css"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ]
+}
