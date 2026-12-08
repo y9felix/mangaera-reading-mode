@@ -69,6 +69,7 @@
     let lastFit = null;
     let overlayCanvas = null;
     let lastTranslatedSrc = null;
+    let inFlightSrc = null;
     let translationRequestId = 0;
     const modifiedAncestors = /* @__PURE__ */ new Set();
     const hiddenElements = /* @__PURE__ */ new Set();
@@ -164,7 +165,7 @@
     };
     const syncOverlayStyle = () => {
       if (!overlayCanvas) return;
-      if (!lastFit) {
+      if (!lastFit || overlayCanvas.width <= 0 || overlayCanvas.height <= 0) {
         overlayCanvas.style.setProperty("display", "none", "important");
         return;
       }
@@ -194,6 +195,9 @@
       }
       overlayCanvas.width = 0;
       overlayCanvas.height = 0;
+      withStyleGuard(() => {
+        overlayCanvas.style.setProperty("display", "none", "important");
+      });
     };
     const removeOverlayCanvas = () => {
       if (!overlayCanvas) return;
@@ -231,9 +235,16 @@
       }
       const img = activeImage;
       const imageUrl = tl.resolveImageUrl(img.currentSrc || img.getAttribute("src"), win.location.href);
-      if (!imageUrl || imageUrl === lastTranslatedSrc) {
+      if (!imageUrl) {
+        clearOverlayCanvas();
         return;
       }
+      if (imageUrl === lastTranslatedSrc || imageUrl === inFlightSrc) {
+        return;
+      }
+      clearOverlayCanvas();
+      const reqId = ++translationRequestId;
+      inFlightSrc = imageUrl;
       const comicId = tl.extractComicId(win.location.pathname);
       let state = { consecutiveEmpty: 0, disabled: false };
       if (comicId) {
@@ -242,20 +253,20 @@
             type: "GET_COMIC_TL_STATE",
             comicId
           });
-          if (exitedByEsc || status !== "active" || activeImage !== img) {
-            return;
-          }
           if (storedState && typeof storedState === "object") {
             state = storedState;
           }
-          if (state.disabled) {
-            return;
-          }
         } catch {
         }
+        if (exitedByEsc || status !== "active" || reqId !== translationRequestId || activeImage !== img) {
+          return;
+        }
+        if (state.disabled) {
+          lastTranslatedSrc = imageUrl;
+          if (inFlightSrc === imageUrl) inFlightSrc = null;
+          return;
+        }
       }
-      clearOverlayCanvas();
-      const reqId = ++translationRequestId;
       let res;
       try {
         res = await chrome.runtime.sendMessage({
@@ -264,6 +275,7 @@
           targetLang: "en"
         });
       } catch {
+        if (inFlightSrc === imageUrl) inFlightSrc = null;
         return;
       }
       if (exitedByEsc || status !== "active" || reqId !== translationRequestId) {
@@ -271,12 +283,18 @@
       }
       if (!res?.ok) {
         if (res?.reason === "empty") {
+          lastTranslatedSrc = imageUrl;
+          if (inFlightSrc === imageUrl) inFlightSrc = null;
           await persistComicState(tl, comicId, state, "empty");
+        } else if (inFlightSrc === imageUrl) {
+          inFlightSrc = null;
         }
         return;
       }
       const items = tl.clusterParagraphs(res.paragraphs, res.gleams, img.naturalWidth, img.naturalHeight);
       if (items.length === 0) {
+        lastTranslatedSrc = imageUrl;
+        if (inFlightSrc === imageUrl) inFlightSrc = null;
         await persistComicState(tl, comicId, state, "empty");
         return;
       }
@@ -284,6 +302,7 @@
       try {
         sourceBitmap = await decodeImageDataUrl(res.imageDataUrl);
       } catch {
+        if (inFlightSrc === imageUrl) inFlightSrc = null;
         return;
       }
       if (reqId !== translationRequestId || exitedByEsc || status !== "active") {
@@ -291,6 +310,7 @@
       }
       const canvas = ensureOverlayCanvas();
       if (!canvas) {
+        if (inFlightSrc === imageUrl) inFlightSrc = null;
         return;
       }
       const drawWidth = sourceBitmap.naturalWidth || sourceBitmap.width || img.naturalWidth;
@@ -300,6 +320,7 @@
         syncOverlayStyle();
       });
       lastTranslatedSrc = imageUrl;
+      if (inFlightSrc === imageUrl) inFlightSrc = null;
       await persistComicState(tl, comicId, state, drawn > 0 ? "translated" : "empty");
     };
     const recalculate = () => {
@@ -386,6 +407,8 @@
       }
       if (isNewImage) {
         savedImageStyle = image.getAttribute("style");
+        inFlightSrc = null;
+        clearOverlayCanvas();
       }
       activeContainer = container;
       activeImage = image;
@@ -401,6 +424,7 @@
         if (isApplyingStyles || exitedByEsc) return;
         let shouldReattach = false;
         let shouldRecalc = false;
+        let srcChanged = false;
         for (const mutation of mutations) {
           if (mutation.type === "childList") {
             const next = findComicElements(searchRoot);
@@ -420,6 +444,10 @@
               }
               if (mutation.attributeName === "src") {
                 pendingSrcLoad = !activeImage?.complete || (activeImage?.naturalWidth ?? 0) <= 0;
+                srcChanged = true;
+                inFlightSrc = null;
+                translationRequestId += 1;
+                clearOverlayCanvas();
               }
               shouldRecalc = true;
             } else if (mutation.target === activeContainer) {
@@ -436,7 +464,7 @@
         }
         if (shouldRecalc) {
           recalculate();
-          if (!pendingSrcLoad && activeImage && activeImage.complete && activeImage.naturalWidth > 0) {
+          if (srcChanged && !pendingSrcLoad && activeImage && activeImage.complete && activeImage.naturalWidth > 0) {
             runTranslationForCurrentImage();
           }
         }
@@ -477,6 +505,7 @@
       lastFit = null;
       translationRequestId += 1;
       lastTranslatedSrc = null;
+      inFlightSrc = null;
       disconnectObservers();
       removeOverlayCanvas();
       clearClassMarks();
@@ -523,6 +552,7 @@
     const destroy = () => {
       translationRequestId += 1;
       lastTranslatedSrc = null;
+      inFlightSrc = null;
       disconnectObservers();
       removeOverlayCanvas();
       clearClassMarks();
