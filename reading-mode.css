@@ -83,3 +83,16 @@ html.mangaera-reading-mode .mangaera-rm-stage .mangaera-rm-image {
   object-fit: contain !important;
   user-select: none !important;
 }
+
+html.mangaera-reading-mode .mangaera-rm-stage a.next_img .mangaera-rm-translation,
+html.mangaera-reading-mode .mangaera-rm-stage .mangaera-rm-translation {
+  position: absolute !important;
+  pointer-events: none !important;
+  z-index: 1 !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}

@@ -6,6 +6,7 @@ Chromium Manifest V3 extension that enters a distraction-free, edge-to-edge read
 
 - Scales comic pages to fit the viewport width or height without clipping.
 - Centers the active page on a `#000000` background and hides surrounding page chrome.
+- Automatically translates comic pages in-page with a blurred-hull text overlay, skipping comics after two consecutive empty pages.
 - Recalculates fit on window resize, fullscreen changes, and live page navigation.
 - Press `Esc` to exit reading mode and restore the original page layout.
 
@@ -30,8 +31,11 @@ Load the cloned directory as an unpacked extension in `chrome://extensions`.
 ## Structure
 
 - `manifest.json`: Extension manifest (MV3) targeting `https://hentaiera.com/view/*`.
-- `content.js`: DOM observer, viewport scaling, and `Esc` exit handler.
-- `reading-mode.css`: Fullscreen stage layout and visibility rules.
+- `background.js`: Service worker handling image downscaling, Lens translation requests, and per-comic session state.
+- `lens-proto.js`: Minimal protobuf encoder and decoder for Lens translation requests and responses.
+- `translation-renderer.js`: Paragraph clustering, hull blurring, and canvas text overlay renderer.
+- `content.js`: DOM observer, viewport scaling, translation overlay lifecycle, and `Esc` exit handler.
+- `reading-mode.css`: Fullscreen stage layout, translation overlay positioning, and visibility rules.
 - `icons/`: 16px, 48px, and 128px PNG extension icons.
 
 ## License

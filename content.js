@@ -34,6 +34,7 @@
   var IMAGE_CLASS = "mangaera-rm-image";
   var ANCESTOR_CLASS = "mangaera-rm-ancestor";
   var HIDDEN_CLASS = "mangaera-rm-hidden";
+  var TRANSLATION_CLASS = "mangaera-rm-translation";
   function findComicElements(root) {
     const preImg = root.querySelector(".pre_img");
     if (preImg instanceof HTMLElement) {
@@ -66,6 +67,9 @@
     let isApplyingStyles = false;
     let pendingSrcLoad = false;
     let lastFit = null;
+    let overlayCanvas = null;
+    let lastTranslatedSrc = null;
+    let translationRequestId = 0;
     const modifiedAncestors = /* @__PURE__ */ new Set();
     const hiddenElements = /* @__PURE__ */ new Set();
     let domWaitObserver = null;
@@ -158,6 +162,146 @@
         }
       });
     };
+    const syncOverlayStyle = () => {
+      if (!overlayCanvas) return;
+      if (!lastFit) {
+        overlayCanvas.style.setProperty("display", "none", "important");
+        return;
+      }
+      overlayCanvas.style.setProperty("width", `${lastFit.width}px`, "important");
+      overlayCanvas.style.setProperty("height", `${lastFit.height}px`, "important");
+      overlayCanvas.style.setProperty("display", "block", "important");
+    };
+    const ensureOverlayCanvas = () => {
+      if (!activeContainer || !activeImage) return null;
+      const host = activeImage.parentElement ?? activeContainer;
+      if (!overlayCanvas) {
+        overlayCanvas = doc.createElement("canvas");
+        overlayCanvas.className = TRANSLATION_CLASS;
+      }
+      if (overlayCanvas.parentElement !== host) {
+        withStyleGuard(() => {
+          host.appendChild(overlayCanvas);
+        });
+      }
+      return overlayCanvas;
+    };
+    const clearOverlayCanvas = () => {
+      if (!overlayCanvas) return;
+      const ctx = overlayCanvas.getContext("2d");
+      if (ctx && overlayCanvas.width > 0 && overlayCanvas.height > 0) {
+        ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      }
+      overlayCanvas.width = 0;
+      overlayCanvas.height = 0;
+    };
+    const removeOverlayCanvas = () => {
+      if (!overlayCanvas) return;
+      withStyleGuard(() => {
+        overlayCanvas?.remove();
+      });
+      overlayCanvas = null;
+    };
+    const persistComicState = async (tl, comicId, state, outcome) => {
+      if (!comicId) return;
+      const nextState = tl.nextComicState(state, outcome);
+      try {
+        await chrome.runtime.sendMessage({
+          type: "SET_COMIC_TL_STATE",
+          comicId,
+          state: nextState
+        });
+      } catch {
+      }
+    };
+    const decodeImageDataUrl = (dataUrl) => new Promise((resolve, reject) => {
+      const ImgCtor = win.Image ?? Image;
+      const loader = new ImgCtor();
+      loader.onload = () => resolve(loader);
+      loader.onerror = () => reject(new Error("decode"));
+      loader.src = dataUrl;
+    });
+    const runTranslationForCurrentImage = async () => {
+      const tl = win.__mangaeraTranslation ?? globalThis.__mangaeraTranslation;
+      if (!tl || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        return;
+      }
+      if (exitedByEsc || status !== "active" || !activeImage) {
+        return;
+      }
+      const img = activeImage;
+      const imageUrl = tl.resolveImageUrl(img.currentSrc || img.getAttribute("src"), win.location.href);
+      if (!imageUrl || imageUrl === lastTranslatedSrc) {
+        return;
+      }
+      const comicId = tl.extractComicId(win.location.pathname);
+      let state = { consecutiveEmpty: 0, disabled: false };
+      if (comicId) {
+        try {
+          const storedState = await chrome.runtime.sendMessage({
+            type: "GET_COMIC_TL_STATE",
+            comicId
+          });
+          if (exitedByEsc || status !== "active" || activeImage !== img) {
+            return;
+          }
+          if (storedState && typeof storedState === "object") {
+            state = storedState;
+          }
+          if (state.disabled) {
+            return;
+          }
+        } catch {
+        }
+      }
+      clearOverlayCanvas();
+      const reqId = ++translationRequestId;
+      let res;
+      try {
+        res = await chrome.runtime.sendMessage({
+          type: "TRANSLATE_IMAGE",
+          imageUrl,
+          targetLang: "en"
+        });
+      } catch {
+        return;
+      }
+      if (exitedByEsc || status !== "active" || reqId !== translationRequestId) {
+        return;
+      }
+      if (!res?.ok) {
+        if (res?.reason === "empty") {
+          await persistComicState(tl, comicId, state, "empty");
+        }
+        return;
+      }
+      const items = tl.clusterParagraphs(res.paragraphs, res.gleams, img.naturalWidth, img.naturalHeight);
+      if (items.length === 0) {
+        await persistComicState(tl, comicId, state, "empty");
+        return;
+      }
+      let sourceBitmap;
+      try {
+        sourceBitmap = await decodeImageDataUrl(res.imageDataUrl);
+      } catch {
+        return;
+      }
+      if (reqId !== translationRequestId || exitedByEsc || status !== "active") {
+        return;
+      }
+      const canvas = ensureOverlayCanvas();
+      if (!canvas) {
+        return;
+      }
+      const drawWidth = sourceBitmap.naturalWidth || sourceBitmap.width || img.naturalWidth;
+      const drawHeight = sourceBitmap.naturalHeight || sourceBitmap.height || img.naturalHeight;
+      const drawn = tl.renderTranslationOverlay(canvas, sourceBitmap, drawWidth, drawHeight, items);
+      withStyleGuard(() => {
+        syncOverlayStyle();
+      });
+      lastTranslatedSrc = imageUrl;
+      await persistComicState(tl, comicId, state, drawn > 0 ? "translated" : "empty");
+    };
     const recalculate = () => {
       if (exitedByEsc || status !== "active" || !activeContainer || !activeImage) {
         return null;
@@ -177,6 +321,7 @@
           img.style.setProperty("margin", "0px auto", "important");
           img.style.setProperty("display", "block", "important");
           lastFit = null;
+          syncOverlayStyle();
           return;
         }
         computed = computeMaxFitDimensions(
@@ -187,6 +332,7 @@
         );
         lastFit = computed;
         if (!computed) {
+          syncOverlayStyle();
           return;
         }
         img.style.setProperty("max-width", "none", "important");
@@ -195,6 +341,7 @@
         img.style.setProperty("height", `${computed.height}px`, "important");
         img.style.setProperty("margin", "0px auto", "important");
         img.style.setProperty("display", "block", "important");
+        syncOverlayStyle();
       });
       emitState();
       return computed;
@@ -203,6 +350,9 @@
       if (exitedByEsc) return;
       pendingSrcLoad = false;
       recalculate();
+      if (!pendingSrcLoad && activeImage && activeImage.complete && activeImage.naturalWidth > 0) {
+        runTranslationForCurrentImage();
+      }
     };
     const onWindowResize = () => {
       if (exitedByEsc) return;
@@ -286,6 +436,9 @@
         }
         if (shouldRecalc) {
           recalculate();
+          if (!pendingSrcLoad && activeImage && activeImage.complete && activeImage.naturalWidth > 0) {
+            runTranslationForCurrentImage();
+          }
         }
       });
       nextElementObserver.observe(container, {
@@ -313,13 +466,19 @@
         }
       }
       recalculate();
+      if (!pendingSrcLoad && image.complete && image.naturalWidth > 0) {
+        runTranslationForCurrentImage();
+      }
     };
     function stopByEscape() {
       if (exitedByEsc) return;
       exitedByEsc = true;
       status = "exited-by-esc";
       lastFit = null;
+      translationRequestId += 1;
+      lastTranslatedSrc = null;
       disconnectObservers();
+      removeOverlayCanvas();
       clearClassMarks();
       restoreInlineStyles();
       activeContainer = null;
@@ -362,7 +521,10 @@
       return true;
     };
     const destroy = () => {
+      translationRequestId += 1;
+      lastTranslatedSrc = null;
       disconnectObservers();
+      removeOverlayCanvas();
       clearClassMarks();
       restoreInlineStyles();
       activeContainer = null;
