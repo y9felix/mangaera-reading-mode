@@ -8,11 +8,20 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://lensfrontend-pa.googleapis.com/*",
+    "https://*.hentaiera.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_scripts": [
     {
       "matches": ["https://hentaiera.com/view/*"],
       "css": ["reading-mode.css"],
-      "js": ["content.js"],
+      "js": ["translation-renderer.js", "content.js"],
       "run_at": "document_end"
     }
   ]
