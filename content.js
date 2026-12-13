@@ -248,7 +248,7 @@
       const reqId = ++translationRequestId;
       inFlightSrc = imageUrl;
       const comicId = tl.extractComicId(win.location.pathname);
-      let state = { consecutiveEmpty: 0, disabled: false };
+      let state = { consecutiveEmpty: 0, disabled: false, hasTranslated: false };
       if (comicId) {
         try {
           const storedState = await chrome.runtime.sendMessage({
@@ -338,13 +338,18 @@
       const container = activeContainer;
       let computed = null;
       withStyleGuard(() => {
+        if (!img.classList.contains(IMAGE_CLASS)) {
+          img.classList.add(IMAGE_CLASS);
+        }
         container.style.setProperty("max-width", "none", "important");
         container.style.setProperty("max-height", "none", "important");
+        img.style.setProperty("object-fit", "contain", "important");
         if (pendingSrcLoad || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
-          img.style.removeProperty("width");
-          img.style.removeProperty("height");
-          img.style.setProperty("max-width", "100%", "important");
-          img.style.setProperty("max-height", "100%", "important");
+          img.style.removeProperty("visibility");
+          img.style.setProperty("max-width", "100vw", "important");
+          img.style.setProperty("max-height", "100vh", "important");
+          img.style.setProperty("width", "100vw", "important");
+          img.style.setProperty("height", "100vh", "important");
           img.style.setProperty("margin", "0px auto", "important");
           img.style.setProperty("display", "block", "important");
           lastFit = null;
@@ -359,6 +364,7 @@
         );
         lastFit = computed;
         if (!computed) {
+          img.style.removeProperty("visibility");
           syncOverlayStyle();
           return;
         }
@@ -368,6 +374,7 @@
         img.style.setProperty("height", `${computed.height}px`, "important");
         img.style.setProperty("margin", "0px auto", "important");
         img.style.setProperty("display", "block", "important");
+        img.style.removeProperty("visibility");
         syncOverlayStyle();
       });
       emitState();
@@ -381,6 +388,11 @@
         runTranslationForCurrentImage();
       }
     };
+    const onImageError = () => {
+      if (exitedByEsc) return;
+      pendingSrcLoad = false;
+      recalculate();
+    };
     const onWindowResize = () => {
       if (exitedByEsc) return;
       recalculate();
@@ -393,6 +405,7 @@
       resizeObserver?.disconnect();
       resizeObserver = null;
       activeImage?.removeEventListener("load", onImageLoad);
+      activeImage?.removeEventListener("error", onImageError);
       win.removeEventListener("resize", onWindowResize);
       win.removeEventListener("keydown", onKeyDown, true);
     };
@@ -407,6 +420,7 @@
       const isNewImage = activeImage !== image;
       if (activeImage && isNewImage) {
         activeImage.removeEventListener("load", onImageLoad);
+        activeImage.removeEventListener("error", onImageError);
       }
       if (isNewContainer) {
         savedContainerStyle = container.getAttribute("style");
@@ -423,6 +437,7 @@
       markAncestorsAndSiblings(container);
       if (isNewImage) {
         image.addEventListener("load", onImageLoad);
+        image.addEventListener("error", onImageError);
       }
       elementObserver?.disconnect();
       const ObserverCtor = win.MutationObserver ?? MutationObserver;

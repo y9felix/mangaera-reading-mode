@@ -148,15 +148,15 @@ test("handleMessage GET_COMIC_TL_STATE and SET_COMIC_TL_STATE use chrome.storage
   const deps = makeMockDeps({ storageMap });
 
   const initial = await handleMessage({ type: "GET_COMIC_TL_STATE", comicId: "12345" }, deps);
-  assert.deepEqual(initial, { consecutiveEmpty: 0, disabled: false });
+  assert.deepEqual(initial, { consecutiveEmpty: 0, disabled: false, hasTranslated: false });
 
   const setRes = await handleMessage(
-    { type: "SET_COMIC_TL_STATE", comicId: "12345", state: { consecutiveEmpty: 3, disabled: true } },
+    { type: "SET_COMIC_TL_STATE", comicId: "12345", state: { consecutiveEmpty: 3, disabled: true, hasTranslated: false } },
     deps,
   );
   assert.deepEqual(setRes, { ok: true });
-  assert.deepEqual(storageMap.get("tl:12345"), { consecutiveEmpty: 3, disabled: true });
+  assert.deepEqual(storageMap.get("tl:12345"), { consecutiveEmpty: 3, disabled: true, hasTranslated: false });
 
   const updated = await handleMessage({ type: "GET_COMIC_TL_STATE", comicId: "12345" }, deps);
-  assert.deepEqual(updated, { consecutiveEmpty: 3, disabled: true });
+  assert.deepEqual(updated, { consecutiveEmpty: 3, disabled: true, hasTranslated: false });
 });

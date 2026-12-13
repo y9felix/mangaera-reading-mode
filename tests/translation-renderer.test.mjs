@@ -34,19 +34,23 @@ test("resolveImageUrl resolves protocol-relative and relative URLs against baseH
   assert.equal(resolveImageUrl("", "https://hentaiera.com/view/1/9/"), null);
 });
 
-test("nextComicState tracks consecutive empty pages and auto-stop threshold", () => {
-  const s0 = { consecutiveEmpty: 0, disabled: false };
+test("nextComicState tracks consecutive empty pages on first pages and ignores later empty pages after translation", () => {
+  const s0 = { consecutiveEmpty: 0, disabled: false, hasTranslated: false };
   const s1 = nextComicState(s0, "empty");
-  assert.deepEqual(s1, { consecutiveEmpty: 1, disabled: false });
+  assert.deepEqual(s1, { consecutiveEmpty: 1, disabled: false, hasTranslated: false });
 
   const s2 = nextComicState(s1, "empty");
-  assert.deepEqual(s2, { consecutiveEmpty: 2, disabled: true });
+  assert.deepEqual(s2, { consecutiveEmpty: 2, disabled: true, hasTranslated: false });
 
   const sReset = nextComicState(s1, "translated");
-  assert.deepEqual(sReset, { consecutiveEmpty: 0, disabled: false });
+  assert.deepEqual(sReset, { consecutiveEmpty: 0, disabled: false, hasTranslated: true });
+
+  const sAfter1 = nextComicState(sReset, "empty");
+  const sAfter2 = nextComicState(sAfter1, "empty");
+  assert.deepEqual(sAfter2, { consecutiveEmpty: 0, disabled: false, hasTranslated: true });
 
   const sErr = nextComicState(s1, "error");
-  assert.deepEqual(sErr, { consecutiveEmpty: 1, disabled: false });
+  assert.deepEqual(sErr, { consecutiveEmpty: 1, disabled: false, hasTranslated: false });
 });
 
 function makeVerticalParagraph(cx, cy, w, h, text, bgColor = 0xffffffff, textColor = 0xff000000) {
@@ -232,4 +236,77 @@ test("renderTranslationOverlay skips blur and resets canvas when items have empt
   assert.equal(canvas.width, 0);
   assert.equal(canvas.height, 0);
   assert.deepEqual(ops, []);
+});
+
+test("clusterParagraphs treats source vertical paragraph as vertical even when translation writingDirection is 0 and wraps into multiple balanced lines", () => {
+  const p = makeVerticalParagraph(0.5, 0.5, 0.04, 0.3, "What are you doing here today?");
+  p.gleam.translation.writingDirection = 0;
+  const items = clusterParagraphs([p.paragraph], [p.gleam], 1000, 1400);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].writingDirection, 2);
+
+  const drawnLines = [];
+  const ctx = {
+    font: "",
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 0,
+    lineJoin: "",
+    lineCap: "",
+    textAlign: "",
+    textBaseline: "",
+    filter: "none",
+    save() {},
+    restore() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    arc() {},
+    clip() {},
+    translate() {},
+    rotate() {},
+    drawImage() {},
+    clearRect() {},
+    measureText(str) {
+      const m = /(\d+(?:\.\d+)?)px/.exec(this.font);
+      const px = m ? parseFloat(m[1]) : 16;
+      return { width: str.length * px * 0.55 };
+    },
+    strokeText() {},
+    fillText(text) {
+      drawnLines.push(text);
+    },
+  };
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const drawn = renderTranslationOverlay(canvas, { width: 1000, height: 1400 }, 1000, 1400, items);
+  assert.ok(drawn > 1, `expected multi-line wrap, got ${drawn} lines: ${JSON.stringify(drawnLines)}`);
+});
+
+test("clusterParagraphs skips paragraphs already in English", () => {
+  const eng = makeVerticalParagraph(0.5, 0.5, 0.2, 0.1, "Hello world!");
+  eng.paragraph.writingDirection = 0;
+  eng.gleam.translation.writingDirection = 0;
+  eng.paragraph.lines[0].words = [
+    { plainText: "Hello", textSeparator: " ", geometry: { boundingBox: null } },
+    { plainText: "world!", textSeparator: "", geometry: { boundingBox: null } },
+  ];
+
+  const items = clusterParagraphs([eng.paragraph], [eng.gleam], 800, 1200);
+  assert.equal(items.length, 0);
+});
+
+test("clusterParagraphs keeps Latin-script translations like Spanish when source differs from translation", () => {
+  const es = makeVerticalParagraph(0.5, 0.5, 0.2, 0.1, "What are you doing?");
+  es.paragraph.writingDirection = 0;
+  es.gleam.translation.writingDirection = 0;
+  es.paragraph.lines[0].words = [
+    { plainText: "¿Qué", textSeparator: " ", geometry: { boundingBox: null } },
+    { plainText: "estás", textSeparator: " ", geometry: { boundingBox: null } },
+    { plainText: "haciendo?", textSeparator: "", geometry: { boundingBox: null } },
+  ];
+
+  const items = clusterParagraphs([es.paragraph], [es.gleam], 800, 1200);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].translation, "What are you doing?");
 });

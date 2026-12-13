@@ -35,21 +35,26 @@
     const prev =
       current && typeof current === "object"
         ? current
-        : { consecutiveEmpty: 0, disabled: false };
+        : { consecutiveEmpty: 0, disabled: false, hasTranslated: false };
     const consecutiveEmpty = Number(prev.consecutiveEmpty) || 0;
     const disabled = Boolean(prev.disabled);
+    const hasTranslated = Boolean(prev.hasTranslated);
 
     if (outcome === "translated") {
-      return { consecutiveEmpty: 0, disabled: false };
+      return { consecutiveEmpty: 0, disabled: false, hasTranslated: true };
     }
     if (outcome === "empty") {
+      if (hasTranslated) {
+        return { consecutiveEmpty: 0, disabled: false, hasTranslated: true };
+      }
       const nextCount = consecutiveEmpty + 1;
       return {
         consecutiveEmpty: nextCount,
         disabled: disabled || nextCount >= 2,
+        hasTranslated: false,
       };
     }
-    return { consecutiveEmpty, disabled };
+    return { consecutiveEmpty, disabled, hasTranslated };
   }
 
   function boxCorners(box, width, height) {
@@ -110,9 +115,57 @@
     return lower.concat(upper);
   }
 
+  function extractParagraphSourceText(paragraph) {
+    if (!paragraph || !Array.isArray(paragraph.lines)) return "";
+    const parts = [];
+    for (const line of paragraph.lines) {
+      if (!line || !Array.isArray(line.words)) continue;
+      let lineText = "";
+      for (const word of line.words) {
+        if (!word) continue;
+        lineText += (word.plainText || "") + (word.textSeparator || "");
+      }
+      const trimmed = lineText.trim();
+      if (trimmed) parts.push(trimmed);
+    }
+    return parts.join(" ").trim();
+  }
+
+  function normalizeCompareText(text) {
+    return (text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+
+  function isAlreadyEnglish(sourceText, translationText, targetLanguage) {
+    const baseTarget = (targetLanguage || "en").split("-")[0].toLowerCase();
+    if (baseTarget !== "en") return false;
+    const src = (sourceText || "").trim();
+    if (!src) return false;
+    const normSrc = normalizeCompareText(src);
+    const normDst = normalizeCompareText(translationText);
+    return Boolean(normSrc && normDst && normSrc === normDst);
+  }
+
+  function isVerticalParagraph(paragraph, translation) {
+    if (
+      (paragraph && paragraph.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM) ||
+      (translation && translation.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM)
+    ) {
+      return true;
+    }
+    const box = paragraph && paragraph.geometry && paragraph.geometry.boundingBox;
+    if (box && box.width > 0 && box.height > box.width * 1.6) {
+      const lines = Array.isArray(paragraph.lines) ? paragraph.lines : [];
+      if (lines.length === 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function clusterParagraphs(paragraphs, gleams, imgWidth, imgHeight) {
     if (!Array.isArray(paragraphs) || !Array.isArray(gleams)) return [];
 
+    const skippedIndices = new Set();
     const vertIndices = [];
     for (let i = 0; i < paragraphs.length; i += 1) {
       if (i >= gleams.length) break;
@@ -120,10 +173,13 @@
       const p = paragraphs[i];
       if (!g || !g.translation || !p || !p.geometry || !p.geometry.boundingBox) continue;
       const t = g.translation;
-      if (
-        t.statusCode === TRANSLATION_STATUS_SUCCESS &&
-        t.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM
-      ) {
+      if (t.statusCode !== TRANSLATION_STATUS_SUCCESS) continue;
+      const srcText = extractParagraphSourceText(p);
+      if (isAlreadyEnglish(srcText, t.translation, t.targetLanguage)) {
+        skippedIndices.add(i);
+        continue;
+      }
+      if (isVerticalParagraph(p, t)) {
         vertIndices.push(i);
       }
     }
@@ -233,14 +289,14 @@
         },
         translation: texts.join(" "),
         targetLanguage: firstT.targetLanguage || "",
-        writingDirection: firstT.writingDirection || 0,
+        writingDirection: WRITING_DIRECTION_TOP_TO_BOTTOM,
         alignment: firstT.alignment ?? 0,
         gleamLines,
       });
     }
 
     for (let i = 0; i < paragraphs.length; i += 1) {
-      if (used.has(i) || i >= gleams.length) continue;
+      if (used.has(i) || skippedIndices.has(i) || i >= gleams.length) continue;
       const g = gleams[i];
       if (!g || !g.translation) continue;
       const t = g.translation;
@@ -251,7 +307,9 @@
         bbox: p.geometry ? p.geometry.boundingBox : null,
         translation: (t.translation || "").trim(),
         targetLanguage: t.targetLanguage || "",
-        writingDirection: t.writingDirection || 0,
+        writingDirection: isVerticalParagraph(p, t)
+          ? WRITING_DIRECTION_TOP_TO_BOTTOM
+          : t.writingDirection || 0,
         alignment: t.alignment ?? 0,
         gleamLines: Array.isArray(t.lines) ? t.lines : [],
       });
@@ -407,6 +465,28 @@
     return lines;
   }
 
+  function balanceWrappedLines(ctx, text, maxWidth, perCharacter) {
+    const greedy = wrapText(ctx, text, maxWidth, perCharacter);
+    if (perCharacter || greedy.length <= 1 || /\r?\n/.test(text)) {
+      return greedy;
+    }
+    const targetCount = greedy.length;
+    let low = Math.ceil(maxWidth * 0.35);
+    let high = Math.floor(maxWidth);
+    let best = greedy;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const candidate = wrapText(ctx, text, mid, false);
+      if (candidate.length <= targetCount) {
+        best = candidate;
+        high = mid - 1;
+      } else {
+        low = mid + 1;
+      }
+    }
+    return best;
+  }
+
   function fitTextBlock(ctx, text, boxW, boxH, perCharacter) {
     let low = RENDER_MIN_FONT_SIZE;
     let high = RENDER_MAX_FONT_SIZE;
@@ -415,7 +495,7 @@
     while (low <= high) {
       const mid = (low + high) >> 1;
       ctx.font = `${mid}px ${FONT_FAMILY}`;
-      const lines = wrapText(ctx, text, boxW, perCharacter);
+      const lines = balanceWrappedLines(ctx, text, boxW, perCharacter);
       const lineHeight = mid * 1.2;
       const totalH = lines.length * lineHeight;
       let widest = 0;
@@ -436,10 +516,10 @@
     if (floor > fontSize) {
       fontSize = floor;
       ctx.font = `${fontSize}px ${FONT_FAMILY}`;
-      bestLines = wrapText(ctx, text, boxW, perCharacter);
+      bestLines = balanceWrappedLines(ctx, text, boxW, perCharacter);
     } else if (bestLines.length === 0) {
       ctx.font = `${fontSize}px ${FONT_FAMILY}`;
-      bestLines = wrapText(ctx, text, boxW, perCharacter);
+      bestLines = balanceWrappedLines(ctx, text, boxW, perCharacter);
     }
 
     return { fontSize, lines: bestLines };
@@ -603,8 +683,12 @@
 
       if (reflow && item.bbox) {
         const growth = Math.max(1.0, MANGA_BOX_GROWTH);
-        const pw = item.bbox.width * imgWidth * growth;
+        let pw = item.bbox.width * imgWidth * growth;
         const ph = item.bbox.height * imgHeight * Math.min(growth, 1.2);
+        if (ph > pw * 1.5) {
+          const targetW = Math.min(ph * 0.65, imgWidth * 0.35);
+          pw = Math.max(pw, Math.min(targetW, Math.max(pw, 180)));
+        }
         const text = (item.translation || "").trim();
         if (pw >= 1 && ph >= 1 && text) {
           const perChar = wrapsPerCharacter(item.targetLanguage);

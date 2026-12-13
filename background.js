@@ -123,6 +123,7 @@ export async function handleMessage(message, deps = {}) {
     return {
       consecutiveEmpty: entry?.consecutiveEmpty ?? 0,
       disabled: Boolean(entry?.disabled),
+      hasTranslated: Boolean(entry?.hasTranslated),
     };
   }
 
@@ -132,6 +133,7 @@ export async function handleMessage(message, deps = {}) {
       [key]: {
         consecutiveEmpty: message.state?.consecutiveEmpty ?? 0,
         disabled: Boolean(message.state?.disabled),
+        hasTranslated: Boolean(message.state?.hasTranslated),
       },
     });
     return { ok: true };
