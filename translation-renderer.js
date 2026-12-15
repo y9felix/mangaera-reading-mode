@@ -2,13 +2,12 @@
   const TRANSLATION_STATUS_SUCCESS = 1;
   const WRITING_DIRECTION_RTL = 1;
   const WRITING_DIRECTION_TOP_TO_BOTTOM = 2;
-  const HULL_PADDING = 0.45;
-  const RENDER_MIN_FONT_SIZE = 3;
-  const RENDER_MAX_FONT_SIZE = 24;
-  const MIN_READABLE_PX = 16.0;
-  const MANGA_BOX_GROWTH = 2.0;
+  const HULL_PADDING = 0.22;
+  const RENDER_MIN_FONT_SIZE = 5;
+  const RENDER_MAX_FONT_SIZE = 28;
+  const MANGA_BOX_GROWTH = 1.25;
   const OUTLINE_SCALE = 1.0;
-  const OUTLINE_RATIO = 0.02;
+  const OUTLINE_RATIO = 0.09;
   const ALIGNMENT = { 0: "left", 1: "right", 2: "center" };
   const RTL_LANGS = new Set(["ar", "fa", "he", "ur"]);
   const CJK_LANGS = new Set(["ja", "zh", "ko", "yue", "zh-cn", "zh-tw", "zh-hk"]);
@@ -145,6 +144,37 @@
     return Boolean(normSrc && normDst && normSrc === normDst);
   }
 
+  function isRotatedVertical(box) {
+    if (!box) return false;
+    const rot = Math.abs(box.rotationZ || 0) % Math.PI;
+    return rot > 0.7 && rot < Math.PI - 0.7;
+  }
+
+  function computeReflowBox(box, imgWidth, imgHeight) {
+    const rotated = isRotatedVertical(box);
+    const rawW = (rotated ? box.height : box.width) * imgWidth;
+    const rawH = (rotated ? box.width : box.height) * imgHeight;
+    const growth = Math.max(1.0, MANGA_BOX_GROWTH);
+    let pw = rawW * growth;
+    const ph = rawH * 1.05;
+    if (ph > pw * 1.8) {
+      const targetW = Math.min(ph * 0.48, imgWidth * 0.22);
+      pw = Math.max(pw, targetW);
+    }
+    pw = Math.min(pw, imgWidth * 0.92);
+    return {
+      pw,
+      ph,
+      rotationZ: rotated ? 0 : box.rotationZ || 0,
+    };
+  }
+
+  function isVerticalBox(box) {
+    if (!box || box.width <= 0 || box.height <= 0) return false;
+    if (box.height > box.width * 1.4) return true;
+    return isRotatedVertical(box);
+  }
+
   function isVerticalParagraph(paragraph, translation) {
     if (
       (paragraph && paragraph.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM) ||
@@ -152,18 +182,68 @@
     ) {
       return true;
     }
+    const lines = paragraph && Array.isArray(paragraph.lines) ? paragraph.lines : [];
+    let checkedLines = 0;
+    let verticalLines = 0;
+    for (const line of lines) {
+      const lbox = line && line.geometry && line.geometry.boundingBox;
+      if (!lbox) continue;
+      checkedLines += 1;
+      if (isVerticalBox(lbox)) verticalLines += 1;
+    }
+    if (checkedLines > 0 && verticalLines * 2 >= checkedLines) {
+      return true;
+    }
     const box = paragraph && paragraph.geometry && paragraph.geometry.boundingBox;
-    if (box && box.width > 0 && box.height > box.width * 1.6) {
-      const lines = Array.isArray(paragraph.lines) ? paragraph.lines : [];
-      if (lines.length === 1) {
-        return true;
-      }
+    if (box && lines.length <= 1 && isVerticalBox(box)) {
+      return true;
+    }
+    return false;
+  }
+
+  function isLikelyNoiseOrSfx(paragraph, translation, hasVerticalPage) {
+    const src = extractParagraphSourceText(paragraph);
+    const cleanSrc = src.replace(/[\s…・.!?！？。、♡♥〜～ー\-「」『』（）()]+/g, "");
+    const box = paragraph && paragraph.geometry && paragraph.geometry.boundingBox;
+    const area = box ? box.width * box.height : 0;
+    if (cleanSrc.length === 1 && area > 0 && area < 0.0012) {
+      return true;
+    }
+    if (
+      hasVerticalPage &&
+      ((translation && translation.writingDirection === WRITING_DIRECTION_RTL) ||
+        (paragraph && paragraph.writingDirection === WRITING_DIRECTION_RTL))
+    ) {
+      return true;
+    }
+    if (
+      hasVerticalPage &&
+      paragraph &&
+      paragraph.writingDirection === 0 &&
+      box &&
+      isRotatedVertical(box)
+    ) {
+      return true;
     }
     return false;
   }
 
   function clusterParagraphs(paragraphs, gleams, imgWidth, imgHeight) {
     if (!Array.isArray(paragraphs) || !Array.isArray(gleams)) return [];
+
+    let hasVerticalPage = false;
+    for (let i = 0; i < paragraphs.length && i < gleams.length; i += 1) {
+      const p = paragraphs[i];
+      const t = gleams[i] && gleams[i].translation;
+      if (!p || !t || t.statusCode !== TRANSLATION_STATUS_SUCCESS) continue;
+      if (
+        p.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM ||
+        t.writingDirection === WRITING_DIRECTION_TOP_TO_BOTTOM
+      ) {
+        hasVerticalPage = true;
+        break;
+      }
+    }
 
     const skippedIndices = new Set();
     const vertIndices = [];
@@ -176,6 +256,10 @@
       if (t.statusCode !== TRANSLATION_STATUS_SUCCESS) continue;
       const srcText = extractParagraphSourceText(p);
       if (isAlreadyEnglish(srcText, t.translation, t.targetLanguage)) {
+        skippedIndices.add(i);
+        continue;
+      }
+      if (isLikelyNoiseOrSfx(p, t, hasVerticalPage)) {
         skippedIndices.add(i);
         continue;
       }
@@ -207,9 +291,25 @@
       if (ri !== rj) parent.set(ri, rj);
     }
 
+    function maxLineWidth(paragraph) {
+      const lines = paragraph && Array.isArray(paragraph.lines) ? paragraph.lines : [];
+      let best = 0;
+      for (const line of lines) {
+        const lbox = line && line.geometry && line.geometry.boundingBox;
+        if (!lbox) continue;
+        const w = (isRotatedVertical(lbox) ? lbox.height : lbox.width) * imgWidth;
+        if (w > best) best = w;
+      }
+      if (best > 0) return best;
+      const pbox = paragraph && paragraph.geometry && paragraph.geometry.boundingBox;
+      if (!pbox) return 0;
+      return (isRotatedVertical(pbox) ? pbox.height : pbox.width) * imgWidth;
+    }
+
     for (let a = 0; a < vertIndices.length; a += 1) {
       const i = vertIndices[a];
       const bi = paragraphs[i].geometry.boundingBox;
+      const colWi = maxLineWidth(paragraphs[i]);
       const y0i = (bi.centerY - bi.height / 2) * imgHeight;
       const y1i = (bi.centerY + bi.height / 2) * imgHeight;
       const x0i = (bi.centerX - bi.width / 2) * imgWidth;
@@ -218,16 +318,17 @@
       for (let b = a + 1; b < vertIndices.length; b += 1) {
         const j = vertIndices[b];
         const bj = paragraphs[j].geometry.boundingBox;
+        const colWj = maxLineWidth(paragraphs[j]);
         const y0j = (bj.centerY - bj.height / 2) * imgHeight;
         const y1j = (bj.centerY + bj.height / 2) * imgHeight;
         const ovY = Math.max(0, Math.min(y1i, y1j) - Math.max(y0i, y0j));
         const minH = Math.min(bi.height * imgHeight, bj.height * imgHeight);
-        if (minH > 0 && ovY / minH > 0.3) {
+        if (minH > 0 && ovY / minH > 0.70) {
           const x0j = (bj.centerX - bj.width / 2) * imgWidth;
           const x1j = (bj.centerX + bj.width / 2) * imgWidth;
           const gapX = Math.max(0, Math.max(x0i, x0j) - Math.min(x1i, x1j));
-          const maxW = Math.max(bi.width * imgWidth, bj.width * imgWidth);
-          if (gapX < maxW * 2.5) {
+          const minColW = Math.min(colWi, colWj);
+          if (minColW > 0 && gapX < minColW * 0.90) {
             union(i, j);
           }
         }
@@ -422,11 +523,12 @@
     const l1 = relativeLuminance(fg);
     const l2 = relativeLuminance(bg);
     const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    const bgLum = relativeLuminance(bg);
+    if (bgLum > 0.5) {
+      return { fill: "#111111", outline: "rgba(255, 255, 255, 0.95)" };
+    }
     if (contrast < 1.5) {
-      if (l2 > 0.5) {
-        return { fill: "rgba(0, 0, 0, 1)", outline: "rgba(255, 255, 255, 1)" };
-      }
-      return { fill: "rgba(255, 255, 255, 1)", outline: "rgba(0, 0, 0, 1)" };
+      return { fill: "#ffffff", outline: "rgba(0, 0, 0, 0.95)" };
     }
     return {
       fill: `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${fg.a.toFixed(3)})`,
@@ -440,7 +542,17 @@
     return CJK_LANGS.has(base) || CJK_LANGS.has(lower);
   }
 
-  function wrapText(ctx, text, maxWidth, perCharacter) {
+  function measureTextWidth(ctx, text, fontSize) {
+    if (!text) return 0;
+    const measured = ctx && typeof ctx.measureText === "function" ? ctx.measureText(text).width : 0;
+    const minPlausible = text.length * fontSize * 0.25;
+    if (Number.isFinite(measured) && measured >= minPlausible) {
+      return measured;
+    }
+    return text.length * fontSize * 0.56;
+  }
+
+  function wrapText(ctx, text, maxWidth, perCharacter, fontSize = 14) {
     const lines = [];
     const hardLines = text.split(/\r?\n/);
     for (const hard of hardLines) {
@@ -453,7 +565,7 @@
       let current = "";
       for (const token of tokens) {
         const candidate = current ? `${current}${joiner}${token}` : token;
-        if (!current || ctx.measureText(candidate).width <= maxWidth) {
+        if (!current || measureTextWidth(ctx, candidate, fontSize) <= maxWidth) {
           current = candidate;
         } else {
           lines.push(current);
@@ -465,8 +577,8 @@
     return lines;
   }
 
-  function balanceWrappedLines(ctx, text, maxWidth, perCharacter) {
-    const greedy = wrapText(ctx, text, maxWidth, perCharacter);
+  function balanceWrappedLines(ctx, text, maxWidth, perCharacter, fontSize = 14) {
+    const greedy = wrapText(ctx, text, maxWidth, perCharacter, fontSize);
     if (perCharacter || greedy.length <= 1 || /\r?\n/.test(text)) {
       return greedy;
     }
@@ -476,7 +588,7 @@
     let best = greedy;
     while (low <= high) {
       const mid = (low + high) >> 1;
-      const candidate = wrapText(ctx, text, mid, false);
+      const candidate = wrapText(ctx, text, mid, false, fontSize);
       if (candidate.length <= targetCount) {
         best = candidate;
         high = mid - 1;
@@ -494,13 +606,13 @@
 
     while (low <= high) {
       const mid = (low + high) >> 1;
-      ctx.font = `${mid}px ${FONT_FAMILY}`;
-      const lines = balanceWrappedLines(ctx, text, boxW, perCharacter);
+      ctx.font = `600 ${mid}px ${FONT_FAMILY}`;
+      const lines = balanceWrappedLines(ctx, text, boxW, perCharacter, mid);
       const lineHeight = mid * 1.2;
       const totalH = lines.length * lineHeight;
       let widest = 0;
       for (const ln of lines) {
-        const w = ctx.measureText(ln).width;
+        const w = measureTextWidth(ctx, ln, mid);
         if (w > widest) widest = w;
       }
       if (widest >= boxW || totalH >= boxH) {
@@ -512,14 +624,9 @@
     }
 
     let fontSize = Math.max(RENDER_MIN_FONT_SIZE, Math.min(low - 1, RENDER_MAX_FONT_SIZE));
-    const floor = Math.min(Math.round(MIN_READABLE_PX), RENDER_MAX_FONT_SIZE);
-    if (floor > fontSize) {
-      fontSize = floor;
-      ctx.font = `${fontSize}px ${FONT_FAMILY}`;
-      bestLines = balanceWrappedLines(ctx, text, boxW, perCharacter);
-    } else if (bestLines.length === 0) {
-      ctx.font = `${fontSize}px ${FONT_FAMILY}`;
-      bestLines = balanceWrappedLines(ctx, text, boxW, perCharacter);
+    if (bestLines.length === 0) {
+      ctx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
+      bestLines = balanceWrappedLines(ctx, text, boxW, perCharacter, fontSize);
     }
 
     return { fontSize, lines: bestLines };
@@ -531,8 +638,8 @@
 
     while (low <= high) {
       const mid = (low + high) >> 1;
-      ctx.font = `${mid}px ${FONT_FAMILY}`;
-      const w = ctx.measureText(text).width;
+      ctx.font = `600 ${mid}px ${FONT_FAMILY}`;
+      const w = measureTextWidth(ctx, text, mid);
       const h = mid * 1.2;
       if (w >= boxW || h >= boxH) {
         high = mid - 1;
@@ -541,10 +648,7 @@
       }
     }
 
-    let fontSize = Math.max(RENDER_MIN_FONT_SIZE, Math.min(low - 1, RENDER_MAX_FONT_SIZE));
-    const floor = Math.min(Math.round(MIN_READABLE_PX), RENDER_MAX_FONT_SIZE);
-    if (floor > fontSize) fontSize = floor;
-    return fontSize;
+    return Math.max(RENDER_MIN_FONT_SIZE, Math.min(low - 1, RENDER_MAX_FONT_SIZE));
   }
 
   function resolveAlignment(item, isRtl) {
@@ -554,14 +658,14 @@
   }
 
   function drawTextLines(ctx, lines, fontSize, boxW, boxH, cx, cy, rotationZ, align, colors) {
-    const lineHeight = fontSize * 1.2;
+    const lineHeight = fontSize * 1.18;
     const totalH = lines.length * lineHeight;
-    const outlinePx = Math.max(1, Math.round(fontSize * OUTLINE_RATIO * OUTLINE_SCALE));
+    const outlinePx = Math.max(1.2, fontSize * OUTLINE_RATIO * OUTLINE_SCALE);
 
     ctx.save();
     ctx.translate(cx, cy);
     if (rotationZ) ctx.rotate(-rotationZ);
-    ctx.font = `${fontSize}px ${FONT_FAMILY}`;
+    ctx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
     ctx.textBaseline = "top";
     ctx.textAlign = align;
     ctx.fillStyle = colors.fill;
@@ -678,31 +782,26 @@
       const baseLang = (item.targetLanguage || "").split("-")[0].toLowerCase();
       const isRtl =
         item.writingDirection === WRITING_DIRECTION_RTL || RTL_LANGS.has(baseLang);
-      const align = resolveAlignment(item, isRtl);
       const reflow = vertical && shouldReflowHorizontally(item.targetLanguage);
+      const align = reflow ? "center" : resolveAlignment(item, isRtl);
 
       if (reflow && item.bbox) {
-        const growth = Math.max(1.0, MANGA_BOX_GROWTH);
-        let pw = item.bbox.width * imgWidth * growth;
-        const ph = item.bbox.height * imgHeight * Math.min(growth, 1.2);
-        if (ph > pw * 1.5) {
-          const targetW = Math.min(ph * 0.65, imgWidth * 0.35);
-          pw = Math.max(pw, Math.min(targetW, Math.max(pw, 180)));
-        }
+        const { pw, ph, rotationZ } = computeReflowBox(item.bbox, imgWidth, imgHeight);
         const text = (item.translation || "").trim();
         if (pw >= 1 && ph >= 1 && text) {
           const perChar = wrapsPerCharacter(item.targetLanguage);
           const { fontSize, lines } = fitTextBlock(ctx, text, pw, ph, perChar);
           const colors = resolveColors(item.gleamLines && item.gleamLines[0]);
+          const drawCx = Math.max(pw / 2 + 2, Math.min(imgWidth - pw / 2 - 2, item.bbox.centerX * imgWidth));
           drawTextLines(
             ctx,
             lines,
             fontSize,
             pw,
             ph,
-            item.bbox.centerX * imgWidth,
+            drawCx,
             item.bbox.centerY * imgHeight,
-            item.bbox.rotationZ || 0,
+            rotationZ,
             align,
             colors,
           );
@@ -727,8 +826,27 @@
           const nextLine = i + 1 < item.gleamLines.length ? item.gleamLines[i + 1] : null;
           const text = buildLineText(item.translation || "", tline, nextLine).trim();
           if (!text) continue;
-          const fontSize = fitSingleLine(ctx, text, bw, bh);
           const colors = resolveColors(tline);
+          if (isVerticalBox(pbox) && shouldReflowHorizontally(item.targetLanguage)) {
+            const { pw: rw, ph: rh, rotationZ: drawRot } = computeReflowBox(pbox, imgWidth, imgHeight);
+            const perChar = wrapsPerCharacter(item.targetLanguage);
+            const { fontSize, lines } = fitTextBlock(ctx, text, rw, rh, perChar);
+            drawTextLines(
+              ctx,
+              lines,
+              fontSize,
+              rw,
+              rh,
+              pbox.centerX * imgWidth,
+              pbox.centerY * imgHeight,
+              drawRot,
+              align,
+              colors,
+            );
+            drawn += lines.length;
+            continue;
+          }
+          const fontSize = fitSingleLine(ctx, text, bw, bh);
           drawTextLines(
             ctx,
             [text],
@@ -750,6 +868,8 @@
           const perChar = wrapsPerCharacter(item.targetLanguage);
           const { fontSize, lines } = fitTextBlock(ctx, item.translation, pw, ph, perChar);
           const colors = resolveColors(item.gleamLines && item.gleamLines[0]);
+          const rot = Math.abs(item.bbox.rotationZ || 0) % Math.PI;
+          const drawRot = rot > 0.7 && rot < Math.PI - 0.7 ? 0 : item.bbox.rotationZ || 0;
           drawTextLines(
             ctx,
             lines,
@@ -758,7 +878,7 @@
             ph,
             item.bbox.centerX * imgWidth,
             item.bbox.centerY * imgHeight,
-            item.bbox.rotationZ || 0,
+            drawRot,
             align,
             colors,
           );

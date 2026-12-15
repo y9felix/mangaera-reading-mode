@@ -310,3 +310,91 @@ test("clusterParagraphs keeps Latin-script translations like Spanish when source
   assert.equal(items.length, 1);
   assert.equal(items[0].translation, "What are you doing?");
 });
+
+test("clusterParagraphs and renderTranslationOverlay reflow multi-line vertical paragraph with writingDirection 0", () => {
+  const p = makeVerticalParagraph(0.5, 0.5, 0.12, 0.3, "What are you doing right now?");
+  p.paragraph.writingDirection = 0;
+  p.gleam.translation.writingDirection = 0;
+  p.paragraph.lines = [
+    { words: [], geometry: { boundingBox: { centerX: 0.54, centerY: 0.5, width: 0.04, height: 0.28, rotationZ: 0 } } },
+    { words: [], geometry: { boundingBox: { centerX: 0.46, centerY: 0.5, width: 0.04, height: 0.28, rotationZ: 0 } } },
+  ];
+  p.gleam.translation.lines = [
+    { start: 0, end: 13, textColor: 0xff000000, backgroundPrimaryColor: 0xffffffff, words: [{ start: 0, end: 13 }] },
+    { start: 14, end: 29, textColor: 0xff000000, backgroundPrimaryColor: 0xffffffff, words: [{ start: 14, end: 29 }] },
+  ];
+
+  const items = clusterParagraphs([p.paragraph], [p.gleam], 1000, 1400);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].writingDirection, 2);
+
+  const drawnLines = [];
+  const ctx = {
+    font: "", fillStyle: "", strokeStyle: "", lineWidth: 0, lineJoin: "", lineCap: "",
+    textAlign: "", textBaseline: "", filter: "none",
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    arc() {}, clip() {}, translate() {}, rotate() {}, drawImage() {}, clearRect() {},
+    measureText(str) {
+      const m = /(\d+(?:\.\d+)?)px/.exec(this.font);
+      const px = m ? parseFloat(m[1]) : 16;
+      return { width: str.length * px * 0.55 };
+    },
+    strokeText() {},
+    fillText(text) { drawnLines.push(text); },
+  };
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const drawn = renderTranslationOverlay(canvas, { width: 1000, height: 1400 }, 1000, 1400, items);
+  assert.ok(drawn > 1, `expected multi-line wrap, got ${drawn}: ${JSON.stringify(drawnLines)}`);
+});
+
+test("clusterParagraphs and renderTranslationOverlay reflow rotated vertical box without rotating text 90 degrees", () => {
+  const p = makeVerticalParagraph(0.5, 0.5, 0.3, 0.04, "What are you doing here today?");
+  p.paragraph.writingDirection = 0;
+  p.gleam.translation.writingDirection = 0;
+  p.paragraph.geometry.boundingBox.rotationZ = Math.PI / 2;
+  p.paragraph.lines[0].geometry.boundingBox = { centerX: 0.5, centerY: 0.5, width: 0.3, height: 0.04, rotationZ: Math.PI / 2 };
+
+  const items = clusterParagraphs([p.paragraph], [p.gleam], 1000, 1400);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].writingDirection, 2);
+
+  const rotations = [];
+  const drawnLines = [];
+  const ctx = {
+    font: "", fillStyle: "", strokeStyle: "", lineWidth: 0, lineJoin: "", lineCap: "",
+    textAlign: "", textBaseline: "", filter: "none",
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    arc() {}, clip() {}, translate() {},
+    rotate(angle) { rotations.push(angle); },
+    drawImage() {}, clearRect() {},
+    measureText(str) {
+      const m = /(\d+(?:\.\d+)?)px/.exec(this.font);
+      const px = m ? parseFloat(m[1]) : 16;
+      return { width: str.length * px * 0.55 };
+    },
+    strokeText() {},
+    fillText(text) { drawnLines.push(text); },
+  };
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const drawn = renderTranslationOverlay(canvas, { width: 1000, height: 1400 }, 1000, 1400, items);
+  assert.ok(drawn > 1, `expected multi-line wrap, got ${drawn}: ${JSON.stringify(drawnLines)}`);
+  assert.deepEqual(rotations, []);
+});
+
+test("renderTranslationOverlay wraps multi-line vertical text even when measureText returns 0", () => {
+  const p = makeVerticalParagraph(0.5, 0.5, 0.05, 0.12, "Guest role I'm Sasaki");
+  const items = clusterParagraphs([p.paragraph], [p.gleam], 1280, 1808);
+  const drawnLines = [];
+  const ctx = {
+    font: "", fillStyle: "", strokeStyle: "", lineWidth: 0, lineJoin: "", lineCap: "",
+    textAlign: "", textBaseline: "", filter: "none",
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    arc() {}, clip() {}, translate() {}, rotate() {}, drawImage() {}, clearRect() {},
+    measureText() { return { width: 0 }; },
+    strokeText() {},
+    fillText(text) { drawnLines.push(text); },
+  };
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const drawn = renderTranslationOverlay(canvas, { width: 1280, height: 1808 }, 1280, 1808, items);
+  assert.ok(drawn > 1, `expected multi-line wrap when measureText returns 0, got ${drawn}: ${JSON.stringify(drawnLines)}`);
+});
